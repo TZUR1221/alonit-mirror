@@ -67,16 +67,22 @@ jobs:
           TAG="week-$WEEK"
           COUNT=$(python -c "import json;print(json.load(open('out/index.json',encoding='utf-8'))['count'])")
 
+          # ⚠️ ההערות נכתבות לקובץ, שורה-שורה. מחרוזת רב-שורתית בתוך
+          #    בלוק "|" של YAML נשברת ברגע ששורה מתחילה בעמודה 0.
+          {
+            echo "$COUNT עלונים לשבוע $WEEK."
+            echo ""
+            echo "העלונים הם יצירות של הכותבים והמוציאים לאור שלהם. הם מועתקים כאן כפי שהם, מהמקום שבו פורסמו לציבור, כדי שיגיעו גם למי שהרשת שלו חוסמת את המקור."
+            echo ""
+            echo "כל בקשת הסרה תכובד מיד."
+          } > notes.md
+
           # שחרור קיים — מעדכנים אותו במקום ליצור שני שחרורים לאותו שבוע
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber
-            gh release edit "$TAG" --notes "$COUNT עלונים · עודכן $(date -u '+%Y-%m-%d %H:%M') UTC"
+            gh release edit "$TAG" --notes-file notes.md
           else
-            gh release create "$TAG" out/* \
-              --title "עלוני שבת $WEEK" \
-              --notes "$COUNT עלונים לשבוע $WEEK.
-
-העלונים הם יצירות של הכותבים והמוציאים לאור שלהם. הם מועתקים כאן כפי שהם, מהמקום שבו פורסמו לציבור, כדי שיגיעו גם למי שהרשת שלו חוסמת את המקור. כל בקשת הסרה תכובד מיד."
+            gh release create "$TAG" out/* --title "עלוני שבת $WEEK" --notes-file notes.md
           fi
 
       - name: ניקוי שבועות ישנים
