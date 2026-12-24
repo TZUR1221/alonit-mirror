@@ -169,13 +169,23 @@ def shimonyosef_issues(week, limit):
     publications = data.get('publications') or []
     log('   %d עלונים בקטלוג' % len(publications))
 
-    catalog = [{
-        'sourceId': 'shimonyosef',
-        'publicationId': str(p.get('publication_id')),
-        'name': (p.get('title') or '').strip(),
-        'publisher': (p.get('publisher_name') or '').strip(),
-        'language': p.get('language_code') or 'he',
-    } for p in publications if p.get('publication_id') and p.get('title')]
+    # ⚠️ אותו עלון מופיע כמה פעמים ב-API (שפה/משבצת שונות). בלי
+    #    הניכוי הזה "טועמיה" מופיע ארבע פעמים ברשימת הבחירה.
+    catalog = []
+    seen_publications = set()
+    for p in publications:
+        pid = str(p.get('publication_id') or '')
+        name = (p.get('title') or '').strip()
+        if not pid or not name or pid in seen_publications:
+            continue
+        seen_publications.add(pid)
+        catalog.append({
+            'sourceId': 'shimonyosef',
+            'publicationId': pid,
+            'name': name,
+            'publisher': (p.get('publisher_name') or '').strip(),
+            'language': p.get('language_code') or 'he',
+        })
 
     wanted = 'weekly:' + week
     current = [p for p in publications
