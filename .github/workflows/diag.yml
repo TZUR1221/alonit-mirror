@@ -1,0 +1,49 @@
+name: אבחון גישה
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: מי אני ומאיפה
+        run: |
+          echo "--- IP ---"
+          curl -s --max-time 20 https://ipinfo.io/json || true
+          echo ""
+
+      - name: דרשו - curl
+        run: |
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          echo -n "curl רגיל: "
+          curl -s -o /tmp/d1 -w "%{http_code}\n" -A "$UA" --max-time 40 \
+            "https://www.dirshu.co.il/wp-json/wp/v2/categories?parent=1841&per_page=3"
+          head -c 300 /tmp/d1; echo
+          echo -n "curl עם כותרות מלאות: "
+          curl -s -o /tmp/d2 -w "%{http_code}\n" -A "$UA" \
+            -H "Accept: */*" -H "Accept-Language: he-IL,he;q=0.9" \
+            -H "sec-ch-ua: \"Chromium\";v=\"131\"" -H "sec-ch-ua-platform: \"Windows\"" \
+            -H "Sec-Fetch-Dest: empty" -H "Sec-Fetch-Mode: cors" -H "Sec-Fetch-Site: same-origin" \
+            -H "Referer: https://www.dirshu.co.il/" \
+            --max-time 40 "https://www.dirshu.co.il/wp-json/wp/v2/categories?parent=1841&per_page=3"
+          head -c 300 /tmp/d2; echo
+          echo -n "דף הבית: "
+          curl -s -o /dev/null -w "%{http_code}\n" -A "$UA" --max-time 40 "https://www.dirshu.co.il/"
+          echo -n "קובץ PDF ישיר: "
+          curl -s -o /dev/null -w "%{http_code} %{size_download}\n" -A "$UA" --max-time 60 \
+            "https://files.dirshu.co.il/images/PDF/Likrat/5787/15.pdf"
+
+      - name: שמעון יוסף
+        run: |
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          echo -n "דף הבית: "
+          curl -s -o /dev/null -w "%{http_code} · %{time_total}s\n" -A "$UA" --max-time 60 "https://shimonyosef.co.il/" || echo "נכשל"
+          echo -n "API: "
+          curl -s -o /tmp/s1 -w "%{http_code} · %{size_download} · %{time_total}s\n" -A "$UA" --max-time 120 "https://shimonyosef.co.il/api/aloni-shabbat/" || echo "נכשל"
+          echo -n "IPv4 בלבד: "
+          curl -s -4 -o /dev/null -w "%{http_code} · %{time_total}s\n" -A "$UA" --max-time 60 "https://shimonyosef.co.il/" || echo "נכשל"
+          echo -n "הורדת PDF: "
+          curl -s -o /tmp/p1 -w "%{http_code} · %{size_download}\n" -L -A "$UA" --max-time 90 "https://shimonyosef.co.il/api/aloni-shabbat/issues/1867/download" || echo "נכשל"
+          head -c 10 /tmp/p1 | xxd -p || true
