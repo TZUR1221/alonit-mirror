@@ -1,0 +1,101 @@
+# ═══════════════════════════════════════════════════════════════════════
+#  מראת עלוני השבת
+#
+#  ❖ **למה:** סינון נטפרי חוסם הורדת PDF מחלק מהמאגרים (הפניה לאחסון
+#    חתום מחזירה 418), אבל **הורדת נכס מ-GitHub Releases עוברת**.
+#    הרנר כאן אינו מאחורי סינון, ולכן הוא יכול להוריד ולפרסם מחדש.
+#
+#  ❖ **רץ פעמיים בשבוע.** חמישי בבוקר לרוב העלונים, ושישי מוקדם
+#    למי שמאחר. ריצה שנייה מעדכנת את אותו שחרור ואינה יוצרת כפילות.
+#
+#  ⚠️ **GitHub מכבה תזמון אחרי 60 יום בלי פעילות בריפו.** לכן יש כאן
+#     גם commit של חותם זמן. ומעבר לזה — התוכנה עצמה יודעת לפנות
+#     ישירות לדרשו כשאין מראה, כך ששבוע חסר אינו משבית אותה.
+# ═══════════════════════════════════════════════════════════════════════
+
+name: מראת העלונים
+
+on:
+  schedule:
+    - cron: '0 8 * * 4'     # חמישי 10:00 שעון ישראל
+    - cron: '0 5 * * 5'     # שישי 07:00 — למי שמאחר
+  workflow_dispatch:
+    inputs:
+      week:
+        description: 'שבוע לבנייה (YYYY-MM-DD). ריק = השבת הקרובה'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: חישוב מזהה השבוע
+        id: week
+        run: |
+          WEEK="${{ github.event.inputs.week }}"
+          if [ -z "$WEEK" ]; then
+            WEEK=$(python -c "import datetime;d=datetime.date.today();print((d+datetime.timedelta(days=(5-d.weekday())%7)).isoformat())")
+          fi
+          echo "week=$WEEK" >> "$GITHUB_OUTPUT"
+          echo "שבוע: $WEEK"
+
+      - name: משיכת העלונים
+        run: python mirror.py --out out --week "${{ steps.week.outputs.week }}"
+
+      - name: פרסום השחרור
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          WEEK="${{ steps.week.outputs.week }}"
+          TAG="week-$WEEK"
+          COUNT=$(python -c "import json;print(json.load(open('out/index.json',encoding='utf-8'))['count'])")
+
+          # שחרור קיים — מעדכנים אותו במקום ליצור שני שחרורים לאותו שבוע
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+            gh release edit "$TAG" --notes "$COUNT עלונים · עודכן $(date -u '+%Y-%m-%d %H:%M') UTC"
+          else
+            gh release create "$TAG" out/* \
+              --title "עלוני שבת $WEEK" \
+              --notes "$COUNT עלונים לשבוע $WEEK.
+
+העלונים הם יצירות של הכותבים והמוציאים לאור שלהם. הם מועתקים כאן כפי שהם, מהמקום שבו פורסמו לציבור, כדי שיגיעו גם למי שהרשת שלו חוסמת את המקור. כל בקשת הסרה תכובד מיד."
+          fi
+
+      - name: ניקוי שבועות ישנים
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # שומרים שישה שבועות. מעבר לזה זה סתם נפח.
+          gh release list --limit 100 --json tagName -q '.[].tagName' \
+            | grep '^week-' | sort -r | tail -n +7 \
+            | while read -r old; do
+                echo "מוחק $old"
+                gh release delete "$old" --yes --cleanup-tag || true
+              done
+
+      - name: חותם זמן (כדי שהתזמון לא יכבה)
+        run: |
+          date -u '+%Y-%m-%d %H:%M UTC' > last-run.txt
+          git config user.name  'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add last-run.txt
+          git diff --staged --quiet || git commit -m "ריצה אחרונה: $(cat last-run.txt)"
+          git push
