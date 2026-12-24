@@ -28,17 +28,36 @@ import os
 import re
 import sys
 import time
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
 
+# ⚠️ **כופים IPv4.** הרנר של GitHub מקבל כתובת IPv6, ו-urllib מנסה
+#    אותה ראשונה ו**נתקע עד התקרה** כשהמסלול אינו עובד — curl אינו
+#    נתקע כי הוא מריץ happy-eyeballs. אומת 24/12/2026: אותה כתובת
+#    לקחה 1.3 שניות ב-curl ו-90 שניות עד timeout ב-urllib.
+_original_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_only(host, port, family=0, type=0, proto=0, flags=0):
+    return _original_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+
+
+socket.getaddrinfo = _ipv4_only
+
 # ───────────────────────────── הגדרות ─────────────────────────────
 
-# כמה עלונים למשוך מכל מקור. ⚠️ אלה אינם כל העלונים הקיימים: שמעון
-# יוסף לבדו מפרסם 1,905 עלונים, ומשיכת כולם הייתה כ-2.5GB בשבוע.
-# הגבול הוא לפי פופולריות, ששם נמצא כמעט כל הביקוש האמיתי.
-TOP_SHIMONYOSEF = 120
-TOP_DIRSHU = 60
+# ⚠️ **דרשו אינו נמשך כאן, ובכוונה.** הוא יושב מאחורי Cloudflare
+#    שמציגה אתגר JavaScript לכל כתובת IP של ענן — אומת 24/12/2026:
+#    403 "Just a moment..." גם לדף הבית וגם לקובץ ה-PDF, עם כל מערך
+#    כותרות שהוא. אבל דרשו **כן** נגיש ישירות מהמחשב בבית הכנסת,
+#    ולכן התוכנה מביאה אותו בעצמה. המראה והלקוח משלימים זה את זה:
+#    מה שחסום כאן פתוח שם, ולהפך.
+#
+# שמעון יוסף מפרסם 1,905 עלונים. משיכת כולם הייתה כ-2.5GB בשבוע,
+# ולכן הגבול הוא לפי פופולריות — שם נמצא כמעט כל הביקוש האמיתי.
+TOP_SHIMONYOSEF = 150
 
 MAX_FILE_BYTES = 40 * 1024 * 1024      # תקרה לעלון בודד (אוגדן = 23MB)
 MAX_TOTAL_BYTES = 400 * 1024 * 1024    # תקרה לשבוע שלם
@@ -195,100 +214,15 @@ def shimonyosef_issues(week, limit):
     return issues, catalog
 
 
-# ───────────────────────────── דרשו ─────────────────────────────
-
-DIRSHU_BASE = 'https://www.dirshu.co.il'
-DIRSHU_PARENT = 1841
-
-
-def dirshu_issues(limit):
-    log('   מביא את קטלוג דרשו …')
-    publications = []
-    for page in range(1, 6):
-        url = ('%s/wp-json/wp/v2/categories?parent=%d&per_page=100&page=%d'
-               '&_fields=id,name,count&orderby=count&order=desc'
-               % (DIRSHU_BASE, DIRSHU_PARENT, page))
-        batch = fetch_json(url)
-        if not batch:
-            break
-        publications += [p for p in batch if p.get('count')]
-        if len(batch) < 100:
-            break
-
-    log('   %d עלונים בקטלוג' % len(publications))
-    catalog = [{
-        'sourceId': 'dirshu',
-        'publicationId': str(p['id']),
-        'name': (p.get('name') or '').strip(),
-        'publisher': 'דרשו',
-        'language': 'he',
-    } for p in publications]
-
-    issues = []
-    for publication in publications[:limit]:
-        url = ('%s/wp-json/wp/v2/posts?categories=%s&per_page=1&orderby=date'
-               '&order=desc&_fields=id,title,date,content'
-               % (DIRSHU_BASE, publication['id']))
-        posts = fetch_json(url)
-        if not posts:
-            continue
-        post = posts[0]
-        link = first_pdf_link((post.get('content') or {}).get('rendered') or '')
-        if not link:
-            continue
-        issues.append({
-            'sourceId': 'dirshu',
-            'publicationId': str(publication['id']),
-            'title': clean_title((post.get('title') or {}).get('rendered') or ''),
-            'publication': (publication.get('name') or '').strip(),
-            'parasha': None,
-            'publishedAt': (post.get('date') or '')[:10] or None,
-            'url': link,
-        })
-    log('   %d גיליונות' % len(issues))
-    return issues, catalog
-
-
-PDF_PATTERN = re.compile(r'https?://[^"\'<>\s\\]+\.pdf', re.IGNORECASE)
-
-
-def first_pdf_link(html):
-    """⚠️ הקישור יושב בתוך iframe ועם עוגן #zoom=90, ולא בתוך <a href>."""
-    if not html:
-        return None
-    text = html.replace('\\/', '/')
-    match = PDF_PATTERN.search(text)
-    if not match:
-        return None
-    return match.group(0).split('#')[0]
-
-
-TAG_PATTERN = re.compile(r'<[^>]+>')
-
-
-def clean_title(raw):
-    text = TAG_PATTERN.sub('', raw)
-    for entity, char in (('&#8211;', '–'), ('&#8217;', '’'), ('&amp;', '&'),
-                         ('&quot;', '"'), ('&#8220;', '"'), ('&#8221;', '"'),
-                         ('&nbsp;', ' ')):
-        text = text.replace(entity, char)
-    text = text.replace('להורדה', '').strip(' -–— ')
-    return ' '.join(text.split()) or 'עלון'
-
-
 # ───────────────────────────── המראה ─────────────────────────────
 
-def mirror(out_dir, week, top_sy=TOP_SHIMONYOSEF, top_dirshu=TOP_DIRSHU):
+def mirror(out_dir, week, top_sy=TOP_SHIMONYOSEF):
     os.makedirs(out_dir, exist_ok=True)
 
     log('── שמעון יוסף ──')
     sy_issues, sy_catalog = shimonyosef_issues(week, top_sy)
 
-    log('')
-    log('── דרשו ──')
-    dirshu, dirshu_catalog = dirshu_issues(top_dirshu)
-
-    issues = sy_issues + dirshu
+    issues = sy_issues
     log('')
     log('── הורדה (%d גיליונות) ──' % len(issues))
 
@@ -350,7 +284,7 @@ def mirror(out_dir, week, top_sy=TOP_SHIMONYOSEF, top_dirshu=TOP_DIRSHU):
     write_json(os.path.join(out_dir, 'index.json'), index)
     write_json(os.path.join(out_dir, 'catalog.json'), {
         'builtAt': index['builtAt'],
-        'publications': sy_catalog + dirshu_catalog,
+        'publications': sy_catalog,
     })
 
     log('')
@@ -371,14 +305,13 @@ def main():
     parser.add_argument('--week', default=None)
     # מגבלות מוקטנות לבדיקה מקומית, בלי לגעת בברירות המחדל של הריצה
     parser.add_argument('--top-shimonyosef', type=int, default=TOP_SHIMONYOSEF)
-    parser.add_argument('--top-dirshu', type=int, default=TOP_DIRSHU)
     args = parser.parse_args()
 
     week = args.week or week_key()
     log('מראת עלונית · שבוע %s' % week)
     log('')
 
-    count = mirror(args.out, week, args.top_shimonyosef, args.top_dirshu)
+    count = mirror(args.out, week, args.top_shimonyosef)
 
     # ⚠️ אפס עלונים = כישלון אמיתי, ואסור לפרסם שחרור ריק שידרוס תקין
     return 0 if count > 0 else 1
